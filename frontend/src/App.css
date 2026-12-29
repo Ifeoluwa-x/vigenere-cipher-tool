@@ -384,3 +384,21 @@ h1::after {
   border-left: 3px solid var(--neon-pink);
   font-family: var(--cyber-font);
 }
+.char-count {
+  margin-top: 5px;
+  font-size: 0.8rem;
+  color: var(--neon-blue);
+  opacity: 0.75;
+  text-align: right;
+}
+
+.toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}

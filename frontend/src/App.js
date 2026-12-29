@@ -1,90 +1,133 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import './App.css';
+
+// Point this at a local backend with REACT_APP_API_URL=http://localhost:5000
+// in frontend/.env.local; production keeps using the Render deployment.
+const API_BASE = (
+  process.env.REACT_APP_API_URL || 'https://vigenere-cipher-tool.onrender.com'
+).replace(/\/$/, '');
+
+// Render's free tier can take a while to wake up, so allow for a cold
+// start instead of hanging forever.
+const REQUEST_TIMEOUT_MS = 60000;
 
 const VigenereCipher = () => {
   const [message, setMessage] = useState('');
   const [key, setKey] = useState('');
-  const [encrypted, setEncrypted] = useState('');
-  const [decrypted, setDecrypted] = useState('');
+  const [mode, setMode] = useState('encrypt'); // 'encrypt' or 'decrypt'
+  // One result snapshot, captured at submit time, so the lengths and
+  // timing shown always belong to the output below them — even if the
+  // inputs are edited afterwards.
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [copyStatus, setCopyStatus] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [mode, setMode] = useState('encrypt'); // 'encrypt' or 'decrypt'
-  const [error, setError] = useState('');
-  const [processTime, setProcessTime] = useState(null);
+  const copyTimer = useRef(null);
 
   useEffect(() => {
-    let interval;
-    if (isLoading) {
-      interval = setInterval(() => {
-        setProgress(prev => {
-          if (prev >= 95) return prev; // stop near-complete
-          return prev + Math.floor(Math.random() * 10) + 5;
-        });
-      }, 200);
-    }
+    if (!isLoading) return undefined;
+    const interval = setInterval(() => {
+      // Ease toward 95% and wait there; only a real response finishes it.
+      setProgress((prev) => (prev >= 95 ? prev : prev + Math.max(1, Math.round((95 - prev) / 8))));
+    }, 200);
     return () => clearInterval(interval);
   }, [isLoading]);
 
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
+
+  const clearFeedback = () => {
+    setError('');
+    setCopyStatus('');
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (isLoading) return;
+
+    const submittedMode = mode;
+    const submittedMessage = message;
+    const submittedKey = key;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const startTime = performance.now();
+
     setIsLoading(true);
     setProgress(0);
-    setError('');
-    setProcessTime(null);
-    const startTime = new Date();
+    clearFeedback();
 
     try {
-      const endpoint = mode === 'encrypt' ? '/encrypt' : '/decrypt';
-      const response = await fetch(`https://vigenere-cipher-tool.onrender.com${endpoint}`, {
+      const response = await fetch(`${API_BASE}/${submittedMode}`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ message, key }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: submittedMessage, key: submittedKey }),
+        signal: controller.signal,
       });
 
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(await response.text());
+        throw new Error(data?.error || `Request failed (${response.status}). Please try again.`);
       }
 
-      const data = await response.json();
-      if (mode === 'encrypt') {
-        setEncrypted(data.encrypted_message);
-        setDecrypted('');
-      } else {
-        setDecrypted(data.decrypted_message);
-        setEncrypted('');
-      }
-
-      const endTime = new Date();
-      setProcessTime({
-        start: startTime.toLocaleString(),
-        end: endTime.toLocaleString(),
-        duration: `${endTime - startTime}ms`
+      setResult({
+        mode: submittedMode,
+        text: submittedMode === 'encrypt' ? data.encrypted_message : data.decrypted_message,
+        originalLength: data.original_length ?? submittedMessage.length,
+        keyLength: data.key_length ?? submittedKey.length,
+        durationMs: Math.round(performance.now() - startTime),
       });
+      setProgress(100);
     } catch (err) {
-      setError(err.message);
+      setResult(null);
+      setError(
+        err.name === 'AbortError'
+          ? 'The server took too long to respond. It may still be waking up — please try again.'
+          : err.message || 'Something went wrong. Please try again.'
+      );
     } finally {
-      setProgress(100); // instantly finish
+      clearTimeout(timeout);
       setIsLoading(false);
     }
   };
 
-  const copyToClipboard = (text) => {
-    navigator.clipboard.writeText(text)
-      .then(() => alert('Copied to clipboard!'))
-      .catch(err => console.error('Failed to copy: ', err));
+  const copyToClipboard = async (text) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        // Fallback for non-secure contexts where the Clipboard API is absent.
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setCopyStatus('COPIED!');
+    } catch {
+      setCopyStatus('COPY FAILED — SELECT THE TEXT MANUALLY');
+    }
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyStatus(''), 2500);
   };
 
-  const toggleMode = (newMode) => {
+  // Switching modes keeps the flow going: a finished result becomes the
+  // next input (encrypt -> decrypt to verify, or back again) with the
+  // same key. With no result yet, whatever was typed is kept instead of
+  // being thrown away.
+  const switchMode = (newMode) => {
+    if (newMode === mode || isLoading) return;
+    if (result) setMessage(result.text);
     setMode(newMode);
-    setMessage('');
-    setEncrypted('');
-    setDecrypted('');
-    setError('');
+    setResult(null);
     setProgress(0);
-    setProcessTime(null);
+    clearFeedback();
   };
+
+  const otherMode = mode === 'encrypt' ? 'decrypt' : 'encrypt';
+  const canSubmit = message.length > 0 && key.length > 0 && !isLoading;
 
   return (
     <div className="cyber-terminal">
@@ -106,18 +149,18 @@ const VigenereCipher = () => {
       <h1>NEON VIGENÈRE {mode.toUpperCase()}</h1>
 
       <div className="mode-toggle">
-        <button 
-          onClick={() => toggleMode('encrypt')}
-          className={`toggle-btn ${mode === 'encrypt' ? 'active' : ''}`}
-        >
-          ENCRYPT
-        </button>
-        <button 
-          onClick={() => toggleMode('decrypt')}
-          className={`toggle-btn ${mode === 'decrypt' ? 'active' : ''}`}
-        >
-          DECRYPT
-        </button>
+        {['encrypt', 'decrypt'].map((option) => (
+          <button
+            key={option}
+            type="button"
+            onClick={() => switchMode(option)}
+            className={`toggle-btn ${mode === option ? 'active' : ''}`}
+            aria-pressed={mode === option}
+            disabled={isLoading}
+          >
+            {option.toUpperCase()}
+          </button>
+        ))}
       </div>
 
       <form onSubmit={handleSubmit}>
@@ -125,79 +168,86 @@ const VigenereCipher = () => {
           <label htmlFor="message">
             {mode === 'encrypt' ? 'MESSAGE TO ENCRYPT:' : 'MESSAGE TO DECRYPT:'}
           </label>
-          <textarea 
-            id="message" 
+          <textarea
+            id="message"
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            required 
-            placeholder={mode === 'encrypt' 
-              ? "Enter your classified message here..." 
-              : "Enter your encrypted message here..."}
+            required
+            placeholder={mode === 'encrypt'
+              ? 'Enter your classified message here...'
+              : 'Enter your encrypted message here...'}
           />
+          <div className="char-count">{message.length} characters</div>
         </div>
         <div className="input-group">
           <label htmlFor="key">VIGENÈRE CIPHER KEY:</label>
-          <input 
-            type="text" 
-            id="key" 
+          <input
+            type="text"
+            id="key"
             value={key}
             onChange={(e) => setKey(e.target.value)}
-            required 
+            required
+            autoComplete="off"
             placeholder="Enter your encryption key (any printable characters)"
           />
+          <div className="char-count">{key.length} characters</div>
         </div>
 
         {isLoading && (
-          <div className="progress-container">
+          <div className="progress-container" role="progressbar" aria-valuenow={progress} aria-valuemin="0" aria-valuemax="100">
             <div className="progress-bar" style={{ width: `${progress}%` }}>
               <span className="progress-text">{progress}%</span>
             </div>
           </div>
         )}
 
-        <button type="submit" className="cyber-button" disabled={isLoading}>
-          {isLoading 
-            ? `${mode === 'encrypt' ? 'ENCRYPTING' : 'DECRYPTING'}...` 
+        <button type="submit" className="cyber-button" disabled={!canSubmit}>
+          {isLoading
+            ? `${mode === 'encrypt' ? 'ENCRYPTING' : 'DECRYPTING'}...`
             : `INITIATE ${mode === 'encrypt' ? 'ENCRYPTION' : 'DECRYPTION'} SEQUENCE`}
         </button>
       </form>
 
-      {error && <div className="error-message">{error}</div>}
+      {error && <div className="error-message" role="alert">{error}</div>}
 
-      {(encrypted || decrypted) && (
-        <div id="result">
-          <h3>{mode === 'encrypt' ? 'ENCRYPTION COMPLETE:' : 'DECRYPTION COMPLETE:'}</h3>
+      {result && (
+        <div id="result" aria-live="polite">
+          <h3>{result.mode === 'encrypt' ? 'ENCRYPTION COMPLETE:' : 'DECRYPTION COMPLETE:'}</h3>
 
           <div className="process-info">
-            <p><strong>Original Length:</strong> {message.length} characters</p>
-            <p><strong>Key Length:</strong> {key.length} characters</p>
-            {processTime && (
-              <>
-                <p><strong>Process Started:</strong> {processTime.start}</p>
-                <p><strong>Process Completed:</strong> {processTime.end}</p>
-                <p><strong>Processing Time:</strong> {processTime.duration}</p>
-              </>
-            )}
+            <p><strong>Original Length:</strong> {result.originalLength} characters</p>
+            <p><strong>Key Length:</strong> {result.keyLength} characters</p>
+            <p><strong>Processing Time:</strong> {result.durationMs}ms</p>
           </div>
 
           <div className="warning-message">
             <span className="warning-icon">⚠️</span>
-            WARNING: Without the exact key, this message cannot be {mode === 'encrypt' ? 'decrypted' : 'verified'}!
+            WARNING: Without the exact key, this message cannot be {result.mode === 'encrypt' ? 'decrypted' : 'verified'}!
           </div>
 
           <div className="output-container">
             <p className="output-label">
-              {mode === 'encrypt' ? 'ENCRYPTED MESSAGE:' : 'DECRYPTED MESSAGE:'}
+              {result.mode === 'encrypt' ? 'ENCRYPTED MESSAGE:' : 'DECRYPTED MESSAGE:'}
             </p>
             <div id="outputContent" className="output-content">
-              {mode === 'encrypt' ? encrypted : decrypted}
+              {result.text}
             </div>
-            <button 
-              className="copy-btn" 
-              onClick={() => copyToClipboard(mode === 'encrypt' ? encrypted : decrypted)}
-            >
-              COPY TO CLIPBOARD
-            </button>
+            <div className="result-actions">
+              <button
+                type="button"
+                className="copy-btn"
+                onClick={() => copyToClipboard(result.text)}
+              >
+                {copyStatus || 'COPY TO CLIPBOARD'}
+              </button>
+              <button
+                type="button"
+                className="copy-btn"
+                onClick={() => switchMode(otherMode)}
+              >
+                {otherMode === 'decrypt' ? 'DECRYPT THIS RESULT →' : 'ENCRYPT THIS RESULT →'}
+              </button>
+            </div>
           </div>
         </div>
       )}
