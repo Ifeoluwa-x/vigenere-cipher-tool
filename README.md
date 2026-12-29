@@ -6,8 +6,9 @@ A cyberpunk-themed web application for encrypting and decrypting messages using 
 
 ## ✨ Features
 
-- **Encrypt/Decrypt** messages with custom keys
-- **Neon cyberpunk UI** with animated progress bar
+- **Encrypt/Decrypt** messages with custom keys, instantly and entirely in your browser
+- **One-click reverse** to send a result straight back through the other mode
+- **Neon cyberpunk UI**
 - **Copy-to-clipboard** functionality
 - **Input validation** for keys and messages
 - **Process metrics** (timing, length analysis)
@@ -19,7 +20,7 @@ A cyberpunk-themed web application for encrypting and decrypting messages using 
 - React.js
 - CSS3 (Custom cyberpunk styling)
 
-**Backend**:
+**Backend** (optional standalone API, not needed by the frontend):
 - Python/Flask
 - Vigenère cipher algorithm
 

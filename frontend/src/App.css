@@ -308,34 +308,6 @@ h1::after {
   background: rgba(0, 240, 252, 0.3);
 }
 
-.progress-container {
-  width: 100%;
-  height: 30px;
-  background-color: rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--neon-purple);
-  border-radius: 4px;
-  margin-bottom: 15px;
-  overflow: hidden;
-  position: relative;
-}
-
-.progress-bar {
-  height: 100%;
-  background: linear-gradient(90deg, var(--neon-purple), var(--neon-pink));
-  transition: width 0.3s ease;
-  position: relative;
-}
-
-.progress-text {
-  position: absolute;
-  right: 5px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: white;
-  font-weight: bold;
-  text-shadow: 0 0 5px rgba(0, 0, 0, 0.7);
-}
-
 .process-info {
   background-color: rgba(0, 0, 0, 0.3);
   padding: 10px;
@@ -367,6 +339,12 @@ h1::after {
 
 .output-container {
   margin-top: 15px;
+}
+
+.output-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
 
 .output-label {
