@@ -2,6 +2,9 @@ import { encrypt, decrypt } from './cipher';
 
 test('matches the backend output', () => {
   expect(encrypt('Hello', 'k')).toBe('4QXX[');
+  // Same vector as backend/tests/test_server.py
+  expect(encrypt('Hello, World!', 'key')).toBe('4KfXU&k=i^R^l');
+  expect(decrypt('4KfXU&k=i^R^l', 'key')).toBe('Hello, World!');
 });
 
 test('round-trips every printable character with every key character', () => {

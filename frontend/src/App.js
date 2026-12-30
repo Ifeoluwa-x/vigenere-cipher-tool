@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { encrypt, decrypt } from './cipher';
 import './App.css';
 
@@ -14,6 +14,9 @@ const VigenereCipher = () => {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [copyStatus, setCopyStatus] = useState('');
+  const copyTimer = useRef(null);
+
+  useEffect(() => () => clearTimeout(copyTimer.current), []);
 
   const { run, noun, past, other } = MODES[mode];
 
@@ -36,19 +39,36 @@ const VigenereCipher = () => {
     }
   };
 
-  const switchMode = (newMode, newMessage = '') => {
+  // A finished result becomes the next input; otherwise keep what was typed
+  const switchMode = (newMode) => {
+    if (newMode === mode) return;
+    if (result) setMessage(result.output);
     setMode(newMode);
-    setMessage(newMessage);
     clearResult();
   };
 
   const copyToClipboard = async () => {
     try {
-      await navigator.clipboard.writeText(result.output);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(result.output);
+      } else {
+        // The Clipboard API is missing on non-HTTPS pages
+        const textarea = document.createElement('textarea');
+        textarea.value = result.output;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand('copy');
+        textarea.remove();
+        if (!copied) throw new Error('Copy failed');
+      }
       setCopyStatus('COPIED!');
     } catch {
-      setCopyStatus('COPY FAILED');
+      setCopyStatus('COPY FAILED — SELECT THE TEXT MANUALLY');
     }
+    clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => setCopyStatus(''), 2500);
   };
 
   return (
@@ -75,8 +95,9 @@ const VigenereCipher = () => {
           <button
             key={name}
             type="button"
-            onClick={() => name !== mode && switchMode(name)}
+            onClick={() => switchMode(name)}
             className={`toggle-btn ${mode === name ? 'active' : ''}`}
+            aria-pressed={mode === name}
           >
             {name.toUpperCase()}
           </button>
@@ -98,6 +119,7 @@ const VigenereCipher = () => {
               ? 'Enter your classified message here...'
               : 'Enter your encrypted message here...'}
           />
+          <div className="char-count">{message.length} characters</div>
         </div>
         <div className="input-group">
           <label htmlFor="key">VIGENÈRE CIPHER KEY:</label>
@@ -110,11 +132,13 @@ const VigenereCipher = () => {
               clearResult();
             }}
             required
+            autoComplete="off"
             placeholder="Enter your encryption key (any printable characters)"
           />
+          <div className="char-count">{key.length} characters</div>
         </div>
 
-        <button type="submit" className="cyber-button">
+        <button type="submit" className="cyber-button" disabled={!message || !key}>
           INITIATE {noun} SEQUENCE
         </button>
       </form>
@@ -122,13 +146,13 @@ const VigenereCipher = () => {
       {error && <div className="error-message" role="alert">{error}</div>}
 
       {result && (
-        <div id="result">
+        <div id="result" aria-live="polite">
           <h3>{noun} COMPLETE:</h3>
 
           <div className="process-info">
             <p><strong>Original Length:</strong> {message.length} characters</p>
             <p><strong>Key Length:</strong> {key.length} characters</p>
-            <p><strong>Processing Time:</strong> {result.duration.toFixed(1)}ms</p>
+            <p><strong>Processing Time:</strong> {result.duration < 0.1 ? 'under 0.1' : result.duration.toFixed(1)}ms</p>
           </div>
 
           <div className="warning-message">
@@ -139,16 +163,16 @@ const VigenereCipher = () => {
           <div className="output-container">
             <p className="output-label">{past} MESSAGE:</p>
             <div id="outputContent" className="output-content">{result.output}</div>
-            <div className="output-actions">
+            <div className="result-actions">
               <button type="button" className="copy-btn" onClick={copyToClipboard}>
                 {copyStatus || 'COPY TO CLIPBOARD'}
               </button>
               <button
                 type="button"
                 className="copy-btn"
-                onClick={() => switchMode(other, result.output)}
+                onClick={() => switchMode(other)}
               >
-                {other.toUpperCase()} THIS
+                {other.toUpperCase()} THIS RESULT →
               </button>
             </div>
           </div>

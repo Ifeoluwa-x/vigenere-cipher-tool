@@ -1,106 +1,101 @@
-from flask import Flask, request, jsonify
+import os
+
+from flask import Flask, jsonify, request
 from flask_cors import CORS
-from datetime import datetime
-import string
 
 app = Flask(__name__)
 CORS(app)
 
-# Define our full character set (95 printable ASCII characters)
-ascii_chars = ' !"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~'
+# The 95 printable ASCII characters, in order. Keeping the original
+# ordering preserves compatibility with messages encrypted by earlier
+# versions of this tool.
+ASCII_CHARS = (
+    ' !"#$%&\'()*+,-./0123456789:;<=>?@'
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`'
+    'abcdefghijklmnopqrstuvwxyz{|}~'
+)
+CHAR_INDEX = {char: index for index, char in enumerate(ASCII_CHARS)}
+CHAR_COUNT = len(ASCII_CHARS)
 
-def generate_vigenere_table():
-    return [ascii_chars[i:] + ascii_chars[:i] for i in range(len(ascii_chars))]
+
+def transform(message, key, direction):
+    """Encrypt (direction=1) or decrypt (direction=-1) in O(len(message)).
+
+    This is the same cipher as the old 95x95 table lookup, done with
+    arithmetic instead of rebuilding the table and scanning rows on
+    every request. Characters outside printable ASCII pass through
+    unchanged and do not advance the key, exactly as before.
+    """
+    key_indexes = [CHAR_INDEX[char] for char in key]
+    key_length = len(key_indexes)
+    output = []
+    key_position = 0
+
+    for char in message:
+        char_index = CHAR_INDEX.get(char)
+        if char_index is None:
+            output.append(char)
+            continue
+        shift = key_indexes[key_position % key_length]
+        output.append(ASCII_CHARS[(char_index + direction * shift) % CHAR_COUNT])
+        key_position += 1
+
+    return ''.join(output)
+
 
 def vigenere_encrypt(message, key):
-    table = generate_vigenere_table()
-    encrypted_message = []
-    key_index = 0
-    
-    for char in message:
-        if char in ascii_chars:
-            # Find positions in our character set
-            msg_idx = ascii_chars.index(char)
-            key_char = key[key_index % len(key)]
-            key_idx = ascii_chars.index(key_char)
-            # Get encrypted character
-            encrypted_char = table[key_idx][msg_idx]
-            encrypted_message.append(encrypted_char)
-            key_index += 1
-        else:
-            # Leave unknown characters as-is
-            encrypted_message.append(char)
-    
-    return ''.join(encrypted_message)
+    return transform(message, key, 1)
 
-def vigenere_decrypt(encrypted_message, key):
-    table = generate_vigenere_table()
-    decrypted_message = []
-    key_index = 0
-    
-    for char in encrypted_message:
-        if char in ascii_chars:
-            key_char = key[key_index % len(key)]
-            key_idx = ascii_chars.index(key_char)
-            row = table[key_idx]
-            msg_idx = row.index(char)
-            decrypted_char = ascii_chars[msg_idx]
-            decrypted_message.append(decrypted_char)
-            key_index += 1
-        else:
-            decrypted_message.append(char)
-    
-    return ''.join(decrypted_message)
 
-@app.route('/encrypt', methods=['POST'])
-def encrypt():
-    data = request.get_json()
+def vigenere_decrypt(message, key):
+    return transform(message, key, -1)
+
+
+def handle_cipher(direction, result_field, empty_error):
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({'error': 'Request body must be JSON with "message" and "key".'}), 400
+
     message = data.get('message', '')
     key = data.get('key', '')
-    
+
+    if not isinstance(message, str) or not isinstance(key, str):
+        return jsonify({'error': 'Message and key must be strings.'}), 400
     if not message or not key:
-        return jsonify({'error': 'Message and key cannot be empty'}), 400
-    
-    # Validate key characters
-    invalid_chars = [c for c in key if c not in ascii_chars]
+        return jsonify({'error': empty_error}), 400
+
+    invalid_chars = sorted({char for char in key if char not in CHAR_INDEX})
     if invalid_chars:
         return jsonify({
             'error': f'Key contains invalid characters: {invalid_chars}',
-            'invalid_chars': invalid_chars
+            'invalid_chars': invalid_chars,
         }), 400
-    
-    encrypted_msg = vigenere_encrypt(message, key)
-    
+
     return jsonify({
-        'encrypted_message': encrypted_msg,
+        result_field: transform(message, key, direction),
         'original_length': len(message),
-        'key_length': len(key)
+        'key_length': len(key),
     })
 
-@app.route('/decrypt', methods=['POST'])
+
+@app.get('/health')
+def health():
+    return jsonify({'status': 'ok'})
+
+
+@app.post('/encrypt')
+def encrypt():
+    return handle_cipher(1, 'encrypted_message', 'Message and key cannot be empty')
+
+
+@app.post('/decrypt')
 def decrypt():
-    data = request.get_json()
-    encrypted_message = data.get('message', '')
-    key = data.get('key', '')
-    
-    if not encrypted_message or not key:
-        return jsonify({'error': 'Encrypted message and key cannot be empty'}), 400
-    
-    # Validate key characters
-    invalid_chars = [c for c in key if c not in ascii_chars]
-    if invalid_chars:
-        return jsonify({
-            'error': f'Key contains invalid characters: {invalid_chars}',
-            'invalid_chars': invalid_chars
-        }), 400
-    
-    decrypted_msg = vigenere_decrypt(encrypted_message, key)
-    
-    return jsonify({
-        'decrypted_message': decrypted_msg,
-        'original_length': len(encrypted_message),
-        'key_length': len(key)
-    })
+    return handle_cipher(-1, 'decrypted_message', 'Encrypted message and key cannot be empty')
+
 
 if __name__ == '__main__':
-    app.run(debug=True, port=5000)
+    app.run(
+        debug=os.environ.get('FLASK_DEBUG') == '1',
+        host='0.0.0.0',
+        port=int(os.environ.get('PORT', '5000')),
+    )

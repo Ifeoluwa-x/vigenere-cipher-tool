@@ -341,12 +341,6 @@ h1::after {
   margin-top: 15px;
 }
 
-.output-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .output-label {
   color: var(--neon-blue);
   margin-bottom: 5px;
@@ -361,4 +355,18 @@ h1::after {
   border-radius: 4px;
   border-left: 3px solid var(--neon-pink);
   font-family: var(--cyber-font);
+}
+
+.char-count {
+  margin-top: 5px;
+  font-size: 0.8rem;
+  color: var(--neon-blue);
+  opacity: 0.75;
+  text-align: right;
+}
+
+.result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
 }
